@@ -1,0 +1,39 @@
+The gateway routes each request to a healthy inference server.
+The gateway validates a request before allocating a slot.
+The gateway records latency and counts the generated tokens.
+The gateway keeps a separate usage ledger for each key.
+A healthy inference server advertises the model identifier.
+A healthy inference server responds before the deadline.
+A healthy inference server accepts another request.
+A standby server can handle new requests during maintenance.
+The model identifier selects a deployment and its context limit.
+The model identifier remains stable across deployments.
+The model context includes input messages and generated tokens.
+The model is available when a server advertises its identifier.
+The model produces a sequence of tokens from a prompt.
+The service records latency without storing prompt text.
+The service measures token throughput during generation.
+The service keeps a bounded number of requests in flight.
+Streaming responses deliver one token at a time.
+Streaming responses can reduce time to first token.
+A request can use the standby until the first token arrives.
+A request may fail if the inference server becomes unavailable.
+A request consumes one unit of the daily quota.
+A request carries an identifier for tracing and diagnostics.
+Latency depends on context size and the number of active sequences.
+Latency increases when too many requests compete for memory.
+Token throughput depends on batching and available memory.
+Token throughput can improve when the server batches independent requests.
+Memory pressure can limit the number of active sequences.
+Metrics show how many requests are in flight.
+Metrics show how many requests completed within the deadline.
+Metrics expose latency and throughput for each model.
+Inference starts when the gateway admits a request.
+Inference consumes memory for weights and cached attention states.
+Inference is bounded by the generation limit.
+A circuit breaker temporarily skips a failing server.
+A circuit breaker can reduce pressure on a recovering deployment.
+The server batches independent requests to improve throughput.
+The server streams generated tokens to the gateway.
+The server reports token counts after generation.
+The server advertises the model identifier before accepting requests.

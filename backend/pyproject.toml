@@ -1,0 +1,59 @@
+[project]
+name = "inference-gateway"
+version = "0.1.0"
+description = "Self-hosted inference routing, access policy and usage accounting"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+  "anyio>=4.8,<5",
+  "aiosqlite>=0.21,<1",
+  "alembic>=1.15,<2",
+  "argon2-cffi>=25.1,<26",
+  "asyncpg>=0.30,<1",
+  "email-validator>=2.2,<3",
+  "fastapi>=0.120,<1",
+  "httpx>=0.28.1,<1",
+  "opentelemetry-exporter-otlp-proto-http>=1.36,<2",
+  "opentelemetry-instrumentation-fastapi>=0.57b0,<1",
+  "opentelemetry-sdk>=1.36,<2",
+  "prometheus-client>=0.22,<1",
+  "psutil>=7,<9",
+  "pydantic-settings>=2.10,<3",
+  "pydantic>=2.12,<3",
+  "redis>=6,<10",
+  "sqlalchemy[asyncio]>=2.0.41,<2.2",
+  "uvicorn[standard]>=0.35,<1",
+]
+
+[dependency-groups]
+dev = [
+  "mypy>=1.17,<2",
+  "pytest>=8.4,<10",
+  "pytest-asyncio>=1.1,<2",
+  "pytest-cov>=7,<8",
+  "ruff>=0.14,<1",
+  "types-psutil>=7",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "ASYNC", "RUF"]
+ignore = ["B008"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["app", "benchmark.py"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = [
+    "integration: database and API tests",
+    "hardware: opt-in real inference server",
+    "infra: opt-in Redis or PostgreSQL",
+]
