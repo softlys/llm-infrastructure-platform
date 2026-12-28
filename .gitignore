@@ -1,0 +1,50 @@
+# Secrets and runtime data
+.env*
+!.env.example
+*.pem
+*.p12
+*.key
+*.crt
+*.sqlite*
+*.db*
+*.log
+data/
+models/
+bootstrap.txt
+storage/
+backups/
+*.dump
+*.tgz
+*.tar*
+*.gguf
+*.safetensors
+*.onnx
+*.bin
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage*
+coverage.xml
+htmlcov/
+# Web
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+playwright-report/
+test-results/
+coverage/
+dist/
+# Local tools
+.DS_Store
+.vscode/
+.idea/
+Thumbs.db
+*.tmp
+*.local
+*.bak
