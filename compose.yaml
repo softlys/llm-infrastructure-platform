@@ -1,0 +1,170 @@
+name: relay
+
+x-app: &app
+  profiles: [development, production, gpu]
+  image: relay-api:local
+  build:
+    context: ./backend
+  entrypoint: ["python", "/opt/launch.py"]
+  environment:
+    REDIS_URL: redis://redis:6379/0
+    MODE: ${MODE:-development}
+    ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.test}
+    ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3100}
+    ALLOWED_BACKEND_HOSTS: ${ALLOWED_BACKEND_HOSTS:-llama,vllm,api.openai.com}
+    UPSTREAM_API_KEY: ${UPSTREAM_API_KEY:-}
+    UPSTREAM_API_KEY_URL: ${UPSTREAM_API_KEY_URL:-}
+    TIMEOUT_SECONDS: ${TIMEOUT_SECONDS:-90}
+    MAX_BODY_BYTES: ${MAX_BODY_BYTES:-1048576}
+    MAX_CONCURRENCY: ${MAX_CONCURRENCY:-16}
+    OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  volumes:
+    - ./ops/launch.py:/opt/launch.py:ro
+    - db-auth:/run/db:ro
+    - bootstrap:/app/data
+
+services:
+  initialize:
+    profiles: [development, production, gpu]
+    image: python:3.12-alpine
+    command: ["python", "/opt/initialize.py"]
+    network_mode: none
+    volumes:
+      - ./ops/initialize.py:/opt/initialize.py:ro
+      - db-auth:/run/db
+      - db-root:/run/root
+      - grafana-auth:/run/dash
+
+  db:
+    profiles: [development, production, gpu]
+    image: postgres:16.16-alpine
+    restart: unless-stopped
+    depends_on:
+      initialize: {condition: service_completed_successfully}
+    environment:
+      POSTGRES_DB: relay
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/root/password
+    volumes:
+      - db-auth:/run/db:ro
+      - db-root:/run/root:ro
+      - ./ops/database.sh:/docker-entrypoint-initdb.d/10-app.sh:ro
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "relay", "-d", "relay"]
+      interval: 3s
+      timeout: 4s
+      retries: 25
+
+  redis:
+    profiles: [development, production, gpu]
+    image: redis:7.4.12
+    command: ["redis-server", "--appendonly", "yes"]
+    restart: unless-stopped
+    volumes:
+      - cache:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db: {condition: service_healthy}
+    healthcheck:
+      disable: true
+
+  api:
+    <<: *app
+    restart: unless-stopped
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8100", "--no-access-log"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    ports: ["127.0.0.1:8100:8100"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health/ready',timeout=4)"]
+      interval: 5s
+      timeout: 6s
+      start_period: 60s
+      retries: 12
+
+  web:
+    profiles: [development, production, gpu]
+    build: ./frontend
+    restart: unless-stopped
+    environment:
+      API_ORIGIN: http://api:8100
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+    depends_on:
+      api: {condition: service_healthy}
+    ports: ["127.0.0.1:3100:3100"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3100/').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  prometheus:
+    profiles: [development, production, gpu]
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    ports: ["127.0.0.1:9091:9090"]
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./ops/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - telemetry:/prometheus
+
+  grafana:
+    profiles: [development, production, gpu]
+    image: grafana/grafana:13.4.1
+    restart: unless-stopped
+    depends_on:
+      initialize: {condition: service_completed_successfully}
+      prometheus: {condition: service_started}
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/dash/password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports: ["127.0.0.1:3101:3000"]
+    volumes:
+      - grafana-auth:/run/dash:ro
+      - ./ops/provisioning:/etc/grafana/provisioning:ro
+      - ./ops/dashboards:/var/lib/dashboards:ro
+      - grafana:/var/lib/grafana
+
+  llama:
+    profiles: [llama]
+    image: ghcr.io/ggml-org/llama.cpp:server
+    command: ["--model", "/models/${GGUF_FILE:-model.gguf}", "--alias", "local-gguf", "--host", "0.0.0.0", "--port", "8080"]
+    volumes: ["./models:/models:ro"]
+
+  vllm:
+    profiles: [gpu]
+    image: vllm/vllm-openai:v0.36.0
+    gpus: all
+    shm_size: 4gb
+    environment:
+      HF_HUB_OFFLINE: "1"
+    command: ["--model", "/models/${VLLM_DIR:-model}", "--served-model-name", "local-gpu", "--max-model-len", "${VLLM_CONTEXT:-2048}"]
+    volumes: ["./models:/models:ro"]
+
+  traces:
+    profiles: [tracing]
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: ["--config=/etc/collector.yaml"]
+    volumes: ["./ops/collector.yaml:/etc/collector.yaml:ro"]
+
+volumes:
+  db-auth:
+  db-root:
+  grafana-auth:
+  database:
+  cache:
+  grafana:
+  telemetry:
+  bootstrap:

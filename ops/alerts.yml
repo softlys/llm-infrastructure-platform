@@ -1,0 +1,45 @@
+groups:
+  - name: inference
+    rules:
+      - alert: ScrapeFailed
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inspect service readiness and the Prometheus target list."
+      - alert: BackendUnavailable
+        expr: gateway_backend_up == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Verify the upstream model list and endpoint binding."
+      - alert: HighGenerationLatency
+        expr: histogram_quantile(0.95, sum by (le) (rate(gateway_request_duration_seconds_bucket[5m]))) > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "P95 generation exceeds 30 seconds. Inspect queue and context lengths."
+      - alert: HighGenerationErrorRate
+        expr: sum(rate(gateway_requests_total{status=~"5.."}[5m])) / sum(rate(gateway_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Over five percent of admitted requests fail with server errors."
+      - alert: GpuMemoryPressure
+        expr: gateway_gpu_memory_percent > 95
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inspect device memory and reduce the serving context or batch size."
+      - alert: HostResourcePressure
+        expr: gateway_cpu_percent > 95 or gateway_ram_percent > 92
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Check host pressure and container limits."

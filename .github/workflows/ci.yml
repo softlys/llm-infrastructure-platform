@@ -1,0 +1,154 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+  UV_PYTHON: "3.12"
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+      - name: Static checks
+        run: |
+          uv run --frozen ruff format --check . ../ops ../demo
+          uv run --frozen ruff check . ../ops ../demo
+          uv run --frozen mypy app
+      - name: Check schema on SQLite
+        run: |
+          uv run --frozen alembic upgrade head
+          uv run --frozen alembic check
+      - name: Unit tests
+        run: uv run --frozen pytest -m "not integration and not infra and not hardware" --cov=app --cov-report=term-missing
+      - name: Integration tests
+        run: uv run --frozen pytest -m integration --cov=app --cov-append --cov-report=xml --cov-report=term-missing
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-coverage
+          path: backend/coverage.xml
+      - name: Audit runtime dependencies
+        run: |
+          uv export --frozen --no-dev --no-hashes --no-emit-project -o /tmp/requirements.txt
+          uvx pip-audit==2.10.1 --no-deps --disable-pip -r /tmp/requirements.txt
+
+  console:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  deployment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan tracked history
+        run: |
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o /tmp/scan.tgz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/scan.tgz" | sha256sum --check
+          tar -xzf /tmp/scan.tgz -C /tmp gitleaks
+          /tmp/gitleaks git --redact --no-banner .
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Validate configuration and build
+        run: |
+          cp .env.example .env
+          docker compose --profile '*' config -q
+          docker compose build api web
+      - name: Start CPU deployment and verify monitoring
+        run: |
+          docker compose up -d --no-build
+          curl --retry 40 --retry-all-errors --retry-delay 3 -fsS http://127.0.0.1:8100/health/ready
+          curl --retry 30 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:3100/ -o /dev/null
+          curl --retry 30 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:3101/api/health
+          docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+          python3 ops/check.py
+      - name: Run browser journey against built containers
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://127.0.0.1:3100
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium --only-shell
+          E2E_PASSWORD="$(docker compose exec -T api cat data/bootstrap.txt)"
+          echo "::add-mask::$E2E_PASSWORD"
+          export E2E_PASSWORD
+          npm run test:e2e
+      - name: Show service state on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail=80 api migrate web
+      - if: always()
+        run: docker compose down --volumes --remove-orphans
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    needs: [backend, console, deployment]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish versioned images to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for part in backend frontend; do
+            tag="ghcr.io/${GITHUB_REPOSITORY,,}/$part:$GITHUB_REF_NAME"
+            docker build --tag "$tag" "$part"
+            docker push "$tag"
+          done

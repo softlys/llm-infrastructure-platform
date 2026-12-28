@@ -1,0 +1,25 @@
+# This Secret must already exist in the release namespace.
+existingSecret: relay-runtime
+imagePullSecrets: []
+imagePullPolicy: IfNotPresent
+
+api:
+  repository: relay-api
+  tag: local
+  replicas: 1
+  adminEmail: admin@example.test
+  allowedBackendHosts: vllm,llama
+  corsOrigins: ""
+  maxConcurrency: 16
+  resources:
+    requests: { cpu: 250m, memory: 384Mi }
+    limits: { cpu: "2", memory: 1Gi }
+
+web:
+  repository: relay-web
+  tag: local
+  replicas: 1
+  cookieSecure: true
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { cpu: "1", memory: 512Mi }

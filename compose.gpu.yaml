@@ -1,0 +1,5 @@
+services:
+  api:
+    gpus: all
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: utility,compute
