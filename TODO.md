@@ -8,4 +8,4 @@
 - [x] 6. Package services, migrations, dashboards and CI.
 - [x] 7. Exercise permissions, limits, failure paths and streaming.
 - [x] 8. Document operations and capture browser screenshots.
-- [ ] 9. Verify builds, smoke tests, repository contents and release notes.
+- [x] 9. Verify builds, smoke tests, repository contents and release notes.

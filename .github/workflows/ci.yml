@@ -111,6 +111,24 @@ jobs:
           curl --retry 30 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:3101/api/health
           docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
           python3 ops/check.py
+      - name: Verify provisioned Grafana dashboard and live datasource
+        run: |
+          python3 - <<'PY'
+          import base64, json, subprocess, urllib.request
+          password = subprocess.check_output(
+              ["docker", "compose", "exec", "-T", "grafana", "cat", "/run/dash/password"]
+          ).strip()
+          auth = "Basic " + base64.b64encode(b"admin:" + password).decode()
+          def get(path):
+              url = "http://127.0.0.1:3101/api/" + path
+              req = urllib.request.Request(url, headers={"Authorization": auth})
+              with urllib.request.urlopen(req, timeout=10) as response:
+                  return json.load(response)
+          board = get("dashboards/uid/relay-overview")["dashboard"]
+          assert len(board["panels"]) == 12
+          result = get("datasources/proxy/uid/local-prometheus/api/v1/query?query=up")
+          assert any(series["value"][1] == "1" for series in result["data"]["result"])
+          PY
       - name: Run browser journey against built containers
         working-directory: frontend
         env:

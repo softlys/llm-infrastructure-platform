@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from sqlalchemy import select
+from starlette.requests import ClientDisconnect
 
 from app.access import bootstrap
 from app.contracts import Chat
@@ -62,7 +62,8 @@ async def test_revision_and_metadata_filters(client):
     assert (await client.get("/v1/settings")).json()["demo_enabled"]
 
 
-async def test_disconnect_before_content_releases_capacity_and_records_cancellation(api):
+@pytest.mark.parametrize("spec", ["2.3", "2.4"])
+async def test_disconnect_before_content_releases_capacity_and_records_cancellation(api, spec):
     _, rt = api
     async with rt.sessions() as s:
         backend = await s.get(Backend, 1)
@@ -92,14 +93,27 @@ async def test_disconnect_before_content_releases_capacity_and_records_cancellat
 
     async def send(message):
         if message["type"] == "http.response.body":
+            # 2.4 signals connection loss through send(), older ASGI servers
+            # deliver http.disconnect concurrently. Stall the first body write
+            # until cancellation so a very short response cannot win the race.
+            if spec == "2.4":
+                raise BrokenPipeError
             sent.set()
+            await asyncio.Event().wait()
 
     async def receive():
         await sent.wait()
         return {"type": "http.disconnect"}
 
+    scope = {"type": "http", "asgi": {"spec_version": spec}}
     async with asyncio.timeout(5):
-        await response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send)
+        if spec == "2.4":
+            with pytest.raises(ClientDisconnect):
+                await response(scope, receive, send)
+        else:
+            await response(scope, receive, send)
+    assert row.status == 499
     assert rt.in_flight == 0
     async with rt.sessions() as s:
-        assert (await s.scalar(select(Usage.status))) == 499
+        recorded = await s.get(Usage, row.request_id)
+        assert recorded.status == 499

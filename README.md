@@ -50,7 +50,7 @@ The [REST explorer](http://127.0.0.1:8100/docs) exposes the [OpenAPI contract](h
 | **Key management** | **System resources** |
 | [![API keys with masked prefixes](docs/assets/keys.png)](docs/assets/keys.png) | [![Resource monitoring](docs/assets/monitoring.png)](docs/assets/monitoring.png) |
 
-The browser test masks credential prefixes and host device identifiers at capture time.
+The console hides key prefixes and hardware details by default. To reproduce these screenshots, use a fresh, disposable development database with the local API running. Start `BURSTS=30 uv run python ../demo/traffic.py` in `backend/` from Bash. After ten minutes of traffic, run `CAPTURE_DEMO=1 npm run test:e2e` in a second shell in `frontend/` after building the console. The workload creates three aliases and four temporary keys. Let it finish to revoke the keys. The browser test adds a separate disabled model revision and revokes its own key.
 
 ## Architecture
 
